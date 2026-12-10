@@ -1,0 +1,21 @@
+# Этот файл автоматически подхватывается при docker-compose up на локале
+# Переопределяет настройки для разработки: горячая перезагрузка, без FTP
+
+version: "3.9"
+
+services:
+  api:
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      - DEV_MODE=true
+
+  bot:
+    environment:
+      - DEV_MODE=true
+
+  # На локале FTP и n8n не нужны — комментируем
+  ftp:
+    profiles: ["prod"]   # запускается только с: docker-compose --profile prod up
+
+  n8n:
+    profiles: ["prod"]

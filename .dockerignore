@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+*.log
+*.key
+*.pem
+*.onnx
+*.zip
+__pycache__
+.venv
+.pytest_cache
+runtime
+sessions
+credentials
+guest_invite*.json
+guest_link*.txt

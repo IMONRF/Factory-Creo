@@ -1,0 +1,103 @@
+version: "3.9"
+
+services:
+
+  # ── FastAPI — основной сервер ──────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: creo_api
+    restart: always
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    env_file: .env
+    environment:
+      CREO_CALLBACK_URL: http://bot:8001/internal/callback
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - sessions_data:/app/sessions
+      - ./:/app          # для разработки: изменения сразу подхватываются
+    networks:
+      - creo_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── TG Bot ────────────────────────────────────────
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: creo_bot
+    restart: always
+    command: python bot/bot.py
+    env_file: .env
+    environment:
+      CREO_API_BASE: http://api:8000
+      CREO_CALLBACK_HOST: 0.0.0.0
+    volumes:
+      - sessions_data:/app/sessions
+      - ./:/app
+    networks:
+      - creo_net
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # ── FTP сервер (vsftpd в контейнере) ──────────────
+  ftp:
+    image: fauria/vsftpd
+    container_name: creo_ftp
+    restart: always
+    ports:
+      - "127.0.0.1:21:21"
+      - "127.0.0.1:40000-40100:40000-40100"
+    environment:
+      FTP_USER: dummy_init        # первый юзер (потом добавляются динамически)
+      FTP_PASS: ${FTP_BOOTSTRAP_PASSWORD:-}
+      PASV_MIN_PORT: 40000
+      PASV_MAX_PORT: 40100
+      PASV_ADDRESS: ${FTP_PUBLIC_HOST}
+      LOCAL_UMASK: "022"
+      XFERLOG_STD_FORMAT: "YES"
+    volumes:
+      - sessions_data:/home/vsftpd   # все папки сессий доступны
+      - ftp_users:/etc/vsftpd        # конфиги и пароли юзеров
+    networks:
+      - creo_net
+
+  # ── n8n — оркестрация пайплайнов ──────────────────
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: creo_n8n
+    restart: always
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://${FTP_PUBLIC_HOST}:5678/
+      - GENERIC_TIMEZONE=Europe/Moscow
+      - N8N_ENCRYPTION_KEY=${API_SECRET}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - creo_net
+
+# ── Тома ──────────────────────────────────────────
+volumes:
+  sessions_data:    # общий том для API, бота и FTP
+    driver: local
+  ftp_users:        # конфиги vsftpd
+    driver: local
+  n8n_data:         # данные n8n (воркфлоу, credentials)
+    driver: local
+
+# ── Сеть ──────────────────────────────────────────
+networks:
+  creo_net:
+    driver: bridge
