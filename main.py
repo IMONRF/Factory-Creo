@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from config import API_SECRET, SESSIONS_ROOT
 from core.classic import brief_for, codex_layers, generate_products, generate_scene
+from core.real import codex_scene, find_products
 from core.session_manager import session_manager
 from core.ftp_manager import ftp_manager
 from core.editorial import (
@@ -402,11 +403,21 @@ async def make_creative(req: CreativeRequest, x_secret: str = Header(None)):
     folder = session_manager.create(req.tg_id)["folder_name"]
     try:
         brief = await brief_for(niche)
-        (session_manager.stage_path(folder, "01_sets") / "sets.json").write_text(
-            json.dumps([brief], ensure_ascii=False, indent=2), encoding="utf-8")
         layers = session_manager.stage_path(folder, "03_parsed") / "creo_1"
         scene = products = None
-        if os.getenv("CREO_IMAGE_ENGINE") == "codex":
+        engine = os.getenv("CREO_IMAGE_ENGINE")
+        if engine == "real":
+            # Real product photos (Apify) and a Codex scene drawn around them.
+            products = await find_products(brief, layers)
+            if products is not None:
+                try:
+                    scene = await codex_scene(brief, products, layers)
+                except Exception as e:
+                    print(f"[Creative] Codex scene failed, using Pollinations: {type(e).__name__}", flush=True)
+                    scene = await generate_scene(brief, layers)
+        (session_manager.stage_path(folder, "01_sets") / "sets.json").write_text(
+            json.dumps([brief], ensure_ascii=False, indent=2), encoding="utf-8")
+        if scene is None and engine in {"codex", "real"}:
             try:
                 scene, products = await codex_layers(brief, layers)
             except Exception as e:
