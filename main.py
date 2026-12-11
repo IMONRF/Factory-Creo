@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from config import API_SECRET, SESSIONS_ROOT
 from core.classic import brief_for, codex_layers, generate_products, generate_scene
-from core.real import codex_scene, find_products
+from core.real import codex_place, codex_scene, compose_placed, find_products, products_kept
 from core.session_manager import session_manager
 from core.ftp_manager import ftp_manager
 from core.editorial import (
@@ -426,7 +426,19 @@ async def make_creative(req: CreativeRequest, x_secret: str = Header(None)):
             scene = await generate_scene(brief, layers)
             products = await generate_products(brief, layers) if brief["items"] else None
         final = session_manager.stage_path(folder, "05_final")
-        await asyncio.to_thread(compose_editorial, brief, scene, products, final / "creo_1.jpg")
+        placed = None
+        if engine == "real" and products is not None and scene is not None and scene.suffix == ".png":
+            # Products set into the scene by Codex; kept only if they still look like the real photos.
+            try:
+                candidate = await codex_place(brief, scene, layers)
+                if await asyncio.to_thread(products_kept, brief, candidate):
+                    placed = candidate
+            except Exception as e:
+                print(f"[Creative] placing failed, pasting the photos: {type(e).__name__}", flush=True)
+        if placed is not None:
+            await asyncio.to_thread(compose_placed, brief, placed, final / "creo_1.jpg")
+        else:
+            await asyncio.to_thread(compose_editorial, brief, scene, products, final / "creo_1.jpg")
         (final / "creo_1.txt").write_text(brief["description"], encoding="utf-8")
     except Exception as e:
         print(f"[Creative] failed: {type(e).__name__}", flush=True)

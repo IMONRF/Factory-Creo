@@ -155,6 +155,8 @@ async def find_products(brief: dict, directory: Path) -> Path | None:
         item["photo_url"] = source.get("imageUrl") or source.get("url")
         item["photo_page"] = source.get("link") or source.get("sourceUrl") or ""
         item["photo_title"] = source.get("title") or ""
+        cutout.save(directory / f"product_{n}.png")
+        item["cutout"] = str(directory / f"product_{n}.png")
         cutouts.append(cutout)
     if not cutouts:
         return None
@@ -196,3 +198,107 @@ async def codex_scene(brief: dict, products: Path, directory: Path) -> Path:
     if not scene.is_file() or scene.is_symlink():
         raise RuntimeError("Codex nie zapisał sceny w katalogu sesji.")
     return scene
+
+
+# ─────────────────────────────────────────────
+# Placing the real products into the scene (perspective, depth, shadows)
+# ─────────────────────────────────────────────
+
+async def codex_place(brief: dict, scene: Path, directory: Path) -> Path:
+    """Codex puts the real product photos onto the table of the scene, in its perspective."""
+    cutouts = [Path(i["cutout"]) for i in brief["items"] if i.get("cutout")]
+    names = ", ".join(f"image {n + 2}: {i['prompt']}" for n, i in enumerate(brief["items"]) if i.get("cutout"))
+    prompt = (
+        "Use your image editing tool to create exactly one image, then copy it and stop.\n"
+        "Image 1 is an empty interior scene. The other images are real product photos "
+        f"({names}).\n"
+        "Edit image 1: place each product from the other images on the table or shelf surface in the lower "
+        "half, standing naturally in the scene's camera perspective and at its real-life size relative to the "
+        "room. Put them at slightly different depths (one a little further back, items may partly overlap), "
+        "with soft contact shadows and the scene's light. Keep every product exactly as in its photo: same "
+        "shape, proportions, colours, materials, labels and number of pieces; do not add or remove products. "
+        "Do not change the scene otherwise. Keep the upper third a quiet empty wall and the bottom 12% "
+        "plain table surface. No text, no logos. Vertical 2:3.\n"
+        "Then run one shell command that copies the image to ./placed.png in the current directory "
+        f"(generated images are saved under {CODEX_IMAGES}). Do nothing else."
+    )
+    images = [f"--image={scene}"] + [f"--image={c}" for c in cutouts]
+    async with CODEX_LOCK:
+        process = await asyncio.create_subprocess_exec(
+            CODEX_BIN, "exec", "--skip-git-repo-check", "-s", "workspace-write",
+            "-c", 'model_reasoning_effort="low"', "-C", str(directory), *images, "--", prompt,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT)
+        try:
+            await asyncio.wait_for(process.communicate(), CODEX_TIMEOUT)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+            raise RuntimeError("Codex nie zdążył ustawić produktów.")
+    placed = directory / "placed.png"
+    if not placed.is_file() or placed.is_symlink():
+        raise RuntimeError("Codex nie zapisał obrazu z produktami.")
+    return placed
+
+
+def product_kept(cutout: Path, placed: Path) -> bool | None:
+    """True if the product's own details are found in the result, None if it has too few details to judge."""
+    import numpy as np
+    from skimage.feature import ORB, match_descriptors
+    from skimage.measure import ransac
+    from skimage.transform import AffineTransform
+
+    def features(image: Image.Image, n: int):
+        gray = np.asarray(image.convert("L"), dtype=float) / 255
+        orb = ORB(n_keypoints=n, fast_threshold=0.05)
+        try:
+            orb.detect_and_extract(gray)
+        except RuntimeError:
+            return None, None
+        return orb.keypoints, orb.descriptors
+
+    with Image.open(cutout) as source:
+        rgba = source.convert("RGBA")
+        flat = Image.new("RGB", rgba.size, "white")
+        flat.paste(rgba, mask=rgba.getchannel("A"))
+        flat.thumbnail((500, 500))
+    with Image.open(placed) as result:
+        scene = result.convert("RGB")
+        scene.thumbnail((1000, 1000))
+    kp1, d1 = features(flat, 300)
+    if d1 is None or len(d1) < 40:
+        return None
+    kp2, d2 = features(scene, 3000)
+    if d2 is None:
+        return False
+    matches = match_descriptors(d1, d2, cross_check=True, max_ratio=0.8)
+    if len(matches) < 8:
+        return False
+    model, inliers = ransac((kp1[matches[:, 0]][:, ::-1], kp2[matches[:, 1]][:, ::-1]), AffineTransform,
+                            min_samples=3, residual_threshold=4, max_trials=500)
+    return inliers is not None and int(inliers.sum()) >= 10
+
+
+def products_kept(brief: dict, placed: Path) -> bool:
+    """Every product that can be judged must be recognisable in the edited image."""
+    results = [product_kept(Path(i["cutout"]), placed) for i in brief["items"] if i.get("cutout")]
+    print(f"[Real] products kept: {results}", flush=True)
+    return all(r is not False for r in results)
+
+
+def compose_placed(brief: dict, placed: Path, output: Path) -> None:
+    """Title on top, product names at the bottom; the products are already in the picture."""
+    from PIL import ImageDraw, ImageOps
+    from core.editorial import fade, fitted_text, place_title, save_jpg
+    with Image.open(placed) as source:
+        canvas = ImageOps.fit(source.convert("RGBA"), (1000, 1500), Image.Resampling.LANCZOS)
+    fade(canvas, 0, 625, 220, 0)
+    fade(canvas, 1300, 200, 0, 215)
+    place_title(canvas, brief)
+    draw = ImageDraw.Draw(canvas)
+    draw.line(((84, 1347), (916, 1347)), fill="#9E9B86", width=1)
+    names = [i["type"].capitalize() for i in brief["items"][:3]]
+    for n, name in enumerate(names):
+        center = round(86 + (n + 0.5) * 828 / len(names))
+        fitted_text(draw, name, "label", (center, 1394), 25, 245)
+    save_jpg(canvas, output)
