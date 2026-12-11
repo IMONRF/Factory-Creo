@@ -30,3 +30,11 @@ python -m unittest discover -s tests -v
 ```
 
 Testy lokalne sprawdzają API i autoryzację, starszy przebieg na przykładowych warstwach oraz przekazanie polskiego tematu przez aiogram do FastAPI i zwrot JPG z podpisem. Testy podstawiają transport Telegrama i usługi generowania. Wyniki osobnego połączenia z generatorem opisano w [TESTS.md](TESTS.md).
+
+## Plany rozwoju
+
+Obecnie bot tworzy jeden format pinu: scenę z prawdziwymi produktami (styl „Shop the Look”).
+
+Następny krok: pozostałe formaty z katalogu (22 formaty, złożoność 1–4), m.in. karta produktu, Top-5 / Top-10, Starter Pack, Gift Guide, Checklist, Before / After, Comparison. Bot sam wybierze format na podstawie tematu.
+
+Planowane jest też wyszukiwanie produktów na Amazon z filtrem: ocena od 4.0 i duża liczba opinii.
