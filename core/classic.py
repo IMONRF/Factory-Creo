@@ -56,7 +56,8 @@ async def brief_for(niche: str) -> dict:
         "mood, e.g. season or holiday decor, with a clear table or shelf surface, no products on it) "
         "and products (array of 3 English descriptions, 4-8 words each, of real purchasable "
         "small items for this topic that stand on a table or shelf (no furniture, no rugs, no lamps "
-        "taller than 50 cm), in the same order as labels, with material and color, no brands)."
+        "taller than 50 cm), in the same order as labels, with material and color, no brands), "
+        "and heights (array of 3 numbers: the usual real height of each product in centimetres, same order)."
     )
     # Free tier: one reply per 45 s per IP. Wait as told and retry; after a minute
     # fall back to the topic itself so the images can still be made.
@@ -83,12 +84,18 @@ async def brief_for(niche: str) -> dict:
     headline = clean(raw.get("headline"), topic, 60)
     products = raw.get("products") if isinstance(raw.get("products"), list) else []
     labels = raw.get("labels") if isinstance(raw.get("labels"), list) else []
+    heights = raw.get("heights") if isinstance(raw.get("heights"), list) else []
     items = []
     for i, english in enumerate(products[:3]):
         if not isinstance(english, str) or not english.strip():
             continue
         label = labels[i] if i < len(labels) and isinstance(labels[i], str) else english
-        items.append({"type": clean(label, english, 30), "prompt": clean(english, "", 80)})
+        try:
+            height = min(60.0, max(2.0, float(heights[i])))
+        except (IndexError, TypeError, ValueError):
+            height = 15.0
+        items.append({"type": clean(label, english, 30), "prompt": clean(english, "", 80),
+                      "height_cm": height})
     return {
         "id": 1,
         "niche": niche,

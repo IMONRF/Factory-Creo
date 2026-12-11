@@ -58,8 +58,16 @@ def white_border(image: Image.Image) -> float:
     return sum(p > 235 for p in edge) / len(edge)
 
 
-async def best_photo(results: list[dict]) -> tuple[bytes, dict] | None:
-    """Downloads the candidates and keeps the clearest product shot."""
+def title_match(item: dict, words: list[str]) -> float:
+    """Share of the product's key words found in the photo title or page address."""
+    text = f"{item.get('title', '')} {item.get('link', '')}".lower()
+    return sum(w in text for w in words) / len(words) if words else 0
+
+
+async def best_photo(results: list[dict], words: list[str] | None = None) -> tuple[bytes, dict] | None:
+    """Downloads the candidates and keeps the clearest product shot that matches the product."""
+    words = words or []
+    results = sorted(results, key=lambda i: -title_match(i, words))
     best = None
     async with httpx.AsyncClient(timeout=30, follow_redirects=True,
                                  headers={"User-Agent": "Mozilla/5.0 CreoFactory"}) as client:
@@ -75,7 +83,7 @@ async def best_photo(results: list[dict]) -> tuple[bytes, dict] | None:
                     image.load()
                     if min(image.size) < 300:
                         continue
-                    score = white_border(image) + min(image.size) / 4000
+                    score = white_border(image) + min(image.size) / 4000 + 2 * title_match(item, words)
             except Exception:
                 continue
             if best is None or score > best[0]:
@@ -101,12 +109,17 @@ def cut_out(data: bytes) -> Image.Image:
 ORDER = {1: [0], 2: [1, 0], 3: [1, 0, 2]}
 
 
-def group(cutouts: list[Image.Image]) -> Image.Image:
-    """Calm row: the first product is the largest, the others slightly smaller, one ground line."""
-    heights = [620, 500, 440][:len(cutouts)]
+def group(cutouts: list[Image.Image], heights_cm: list[float] | None = None) -> Image.Image:
+    """Calm row on one ground line; sizes follow the real product heights (tallest = 620 px)."""
+    if heights_cm and len(heights_cm) == len(cutouts):
+        tallest = max(heights_cm)
+        heights = [max(160, round(620 * h / tallest)) for h in heights_cm]
+    else:
+        heights = [620, 500, 440][:len(cutouts)]
     scaled = []
     for image, height in zip(cutouts, heights):
-        scale = min(height / image.height, 380 / image.width)
+        # Width limit keeps flat or wide items (trays, laptops) from taking the whole row.
+        scale = min(height / image.height, 460 / image.width)
         scaled.append(image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
                                    Image.Resampling.LANCZOS))
     order = [scaled[i] for i in ORDER[len(scaled)]]
@@ -128,7 +141,9 @@ async def find_products(brief: dict, directory: Path) -> Path | None:
     for n, item in enumerate(brief["items"][:3], 1):
         query = f"{item['prompt']} product photo"
         try:
-            found = await best_photo(await search_photos(query))
+            # The last word of the description is the product noun ("... ceramic mug" -> "mug").
+            words = [w for w in item["prompt"].lower().replace(",", " ").split() if len(w) > 2][-2:]
+            found = await best_photo(await search_photos(query), words)
             if found is None:
                 continue
             data, source = found
@@ -146,7 +161,7 @@ async def find_products(brief: dict, directory: Path) -> Path | None:
     found = [i for i in brief["items"] if i.get("photo_url")]
     brief["items"] = [found[i] for i in ORDER[len(found)]]
     path = directory / "products.png"
-    group(cutouts).save(path)
+    group(cutouts, [i.get("height_cm", 15.0) for i in found]).save(path)
     return path
 
 
