@@ -54,8 +54,9 @@ async def brief_for(niche: str) -> dict:
         "only the products below), labels (array of 2-3 short product names, 1-3 words each). "
         "In English: scene (one sentence: an empty real setting that matches the topic and its "
         "mood, e.g. season or holiday decor, with a clear table or shelf surface, no products on it) "
-        "and products (array of 2-3 English descriptions, 4-8 words each, of real purchasable "
-        "items for this topic, in the same order as labels, with material and color, no brands)."
+        "and products (array of 3 English descriptions, 4-8 words each, of real purchasable "
+        "small items for this topic that stand on a table or shelf (no furniture, no rugs, no lamps "
+        "taller than 50 cm), in the same order as labels, with material and color, no brands)."
     )
     # Free tier: one reply per 45 s per IP. Wait as told and retry; after a minute
     # fall back to the topic itself so the images can still be made.
