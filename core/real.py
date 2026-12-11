@@ -296,8 +296,7 @@ def compose_placed(brief: dict, placed: Path, output: Path) -> None:
     place_title(canvas, brief)
     draw = ImageDraw.Draw(canvas)
     draw.line(((84, 1347), (916, 1347)), fill="#9E9B86", width=1)
-    names = [i["type"].capitalize() for i in brief["items"][:3]]
-    for n, name in enumerate(names):
-        center = round(86 + (n + 0.5) * 828 / len(names))
-        fitted_text(draw, name, "label", (center, 1394), 25, 245)
+    # Codex chooses where each product stands, so the names go in one line, not under the products.
+    names = " · ".join(i["type"].capitalize() for i in brief["items"][:3])
+    fitted_text(draw, names, "label", (500, 1394), 25, 830)
     save_jpg(canvas, output)
