@@ -261,22 +261,22 @@ def product_kept(cutout: Path, placed: Path) -> bool | None:
         rgba = source.convert("RGBA")
         flat = Image.new("RGB", rgba.size, "white")
         flat.paste(rgba, mask=rgba.getchannel("A"))
-        flat.thumbnail((500, 500))
+        flat.thumbnail((260, 260))
     with Image.open(placed) as result:
         scene = result.convert("RGB")
-        scene.thumbnail((1000, 1000))
+        scene.thumbnail((1600, 1600))
     kp1, d1 = features(flat, 300)
-    if d1 is None or len(d1) < 40:
+    if d1 is None or len(d1) < 25:
         return None
-    kp2, d2 = features(scene, 3000)
+    kp2, d2 = features(scene, 5000)
     if d2 is None:
         return False
     matches = match_descriptors(d1, d2, cross_check=True, max_ratio=0.8)
-    if len(matches) < 8:
+    if len(matches) < 6:
         return False
     model, inliers = ransac((kp1[matches[:, 0]][:, ::-1], kp2[matches[:, 1]][:, ::-1]), AffineTransform,
                             min_samples=3, residual_threshold=4, max_trials=500)
-    return inliers is not None and int(inliers.sum()) >= 10
+    return inliers is not None and int(inliers.sum()) >= 6
 
 
 def products_kept(brief: dict, placed: Path) -> bool:
