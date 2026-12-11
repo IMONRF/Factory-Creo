@@ -159,7 +159,7 @@ async def codex_scene(brief: dict, products: Path, directory: Path) -> Path:
     async with CODEX_LOCK:
         process = await asyncio.create_subprocess_exec(
             CODEX_BIN, "exec", "--skip-git-repo-check", "-s", "workspace-write",
-            "-c", 'model_reasoning_effort="low"', "-C", str(directory), "-i", str(products), prompt,
+            "-c", 'model_reasoning_effort="low"', "-C", str(directory), f"--image={products}", prompt,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT)
         try:
