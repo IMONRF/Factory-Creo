@@ -242,20 +242,19 @@ async def codex_place(brief: dict, scene: Path, directory: Path) -> Path:
 
 
 def product_kept(cutout: Path, placed: Path) -> bool | None:
-    """True if the product's own details are found in the result, None if it has too few details to judge."""
+    """True if the product's own details are found in the result, None if it is too plain to judge."""
     import numpy as np
-    from skimage.feature import ORB, match_descriptors
+    from skimage.feature import SIFT, match_descriptors
     from skimage.measure import ransac
     from skimage.transform import AffineTransform
 
-    def features(image: Image.Image, n: int):
-        gray = np.asarray(image.convert("L"), dtype=float) / 255
-        orb = ORB(n_keypoints=n, fast_threshold=0.05)
+    def features(image: Image.Image):
+        sift = SIFT()
         try:
-            orb.detect_and_extract(gray)
+            sift.detect_and_extract(np.asarray(image.convert("L"), dtype=float) / 255)
         except RuntimeError:
             return None, None
-        return orb.keypoints, orb.descriptors
+        return sift.keypoints, sift.descriptors
 
     with Image.open(cutout) as source:
         rgba = source.convert("RGBA")
@@ -265,18 +264,18 @@ def product_kept(cutout: Path, placed: Path) -> bool | None:
     with Image.open(placed) as result:
         scene = result.convert("RGB")
         scene.thumbnail((1600, 1600))
-    kp1, d1 = features(flat, 300)
-    if d1 is None or len(d1) < 25:
+    kp1, d1 = features(flat)
+    if d1 is None or len(d1) < 80:  # plain objects (white mugs) have too few details
         return None
-    kp2, d2 = features(scene, 5000)
+    kp2, d2 = features(scene)
     if d2 is None:
         return False
-    matches = match_descriptors(d1, d2, cross_check=True, max_ratio=0.8)
+    matches = match_descriptors(d1, d2, max_ratio=0.75, cross_check=True)
     if len(matches) < 6:
         return False
     model, inliers = ransac((kp1[matches[:, 0]][:, ::-1], kp2[matches[:, 1]][:, ::-1]), AffineTransform,
-                            min_samples=3, residual_threshold=4, max_trials=500)
-    return inliers is not None and int(inliers.sum()) >= 6
+                            min_samples=3, residual_threshold=5, max_trials=1000)
+    return inliers is not None and int(inliers.sum()) >= 8
 
 
 def products_kept(brief: dict, placed: Path) -> bool:
