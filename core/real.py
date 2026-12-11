@@ -19,8 +19,11 @@ from PIL import Image, ImageStat
 from config import APIFY_API_TOKEN
 from core.classic import CODEX_BIN, CODEX_LOCK, CODEX_TIMEOUT, CODEX_IMAGES
 
-APIFY_URL = "https://api.apify.com/v2/acts/apify~google-images-scraper/run-sync-get-dataset-items"
-CANDIDATES = 6          # photos checked per product
+APIFY_URL = "https://api.apify.com/v2/acts/johnvc~google-images-api/run-sync-get-dataset-items"
+CANDIDATES = 8          # photos checked per product
+# Stock photo sites put watermarks on their previews.
+STOCK = ("ftcdn", "shutterstock", "istockphoto", "alamy", "dreamstime", "depositphotos", "123rf",
+         "vecteezy", "freepik", "gettyimages", "pond5", "canstockphoto", "stock.adobe", "pngtree")
 MAX_BYTES = 10 * 1024 * 1024
 _session = None
 
@@ -33,11 +36,17 @@ async def search_photos(query: str) -> list[dict]:
         response = await client.post(
             APIFY_URL,
             headers={"Authorization": f"Bearer {APIFY_API_TOKEN}"},
-            json={"queries": query, "maxImagesPerQuery": CANDIDATES, "imageType": "photo"},
+            json={"queries": [query], "maxResultsPerQuery": 20},
         )
         response.raise_for_status()
         items = response.json()
-    return [i for i in items if isinstance(i, dict) and (i.get("imageUrl") or i.get("url"))]
+    found = []
+    for i in items:
+        url = isinstance(i, dict) and (i.get("imageUrl") or i.get("url"))
+        page = isinstance(i, dict) and (i.get("link") or "")
+        if url and not any(s in (url + page).lower() for s in STOCK):
+            found.append(i)
+    return found
 
 
 def white_border(image: Image.Image) -> float:
@@ -117,7 +126,7 @@ async def find_products(brief: dict, directory: Path) -> Path | None:
     directory.mkdir(parents=True, exist_ok=True)
     cutouts = []
     for n, item in enumerate(brief["items"][:3], 1):
-        query = f"{item['prompt']} product photo white background"
+        query = f"{item['prompt']} product photo"
         try:
             found = await best_photo(await search_photos(query))
             if found is None:
@@ -129,7 +138,7 @@ async def find_products(brief: dict, directory: Path) -> Path | None:
             print(f"[Real] product {n} skipped: {type(e).__name__}", flush=True)
             continue
         item["photo_url"] = source.get("imageUrl") or source.get("url")
-        item["photo_page"] = source.get("sourceUrl") or source.get("pageUrl") or ""
+        item["photo_page"] = source.get("link") or source.get("sourceUrl") or ""
         item["photo_title"] = source.get("title") or ""
         cutouts.append(cutout)
     if not cutouts:
